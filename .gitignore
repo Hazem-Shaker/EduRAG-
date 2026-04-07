@@ -1,0 +1,11 @@
+## Uploads and local data
+Data/Uploads/
+
+## Local secrets (copy from appsettings.Secrets.example.json)
+appsettings.Secrets.json
+
+## .NET
+bin/
+obj/
+.vs/
+*.user
