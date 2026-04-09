@@ -45,4 +45,24 @@ public class RagOptions
     /// BSON field path for conversation id in filters (must match stored documents).
     /// </summary>
     public string VectorSearchConversationIdPath { get; set; } = "ConversationId";
+
+    /// <summary>
+    /// Max number of base tables to include when indexing SQL Server schema (INFORMATION_SCHEMA).
+    /// </summary>
+    public int SqlSchemaMaxTables { get; set; } = 300;
+
+    /// <summary>When true, append sampled rows per table for RAG (still subject to exclusions and column redaction).</summary>
+    public bool SqlDataIncludeRowSamples { get; set; } = true;
+
+    /// <summary>Max rows to read per table for data samples (TOP n).</summary>
+    public int SqlDataMaxRowsPerTable { get; set; } = 150;
+
+    /// <summary>Truncate cell text when serializing rows for embedding.</summary>
+    public int SqlDataMaxCellChars { get; set; } = 400;
+
+    /// <summary>
+    /// Base table names (TABLE_NAME only, case-insensitive) to skip for row samples — schema is still indexed.
+    /// Defaults suit typical EF / diagram noise; add more via appsettings if needed.
+    /// </summary>
+    public List<string> SqlDataExcludedTables { get; set; } = ["__EFMigrationsHistory", "sysdiagrams"];
 }

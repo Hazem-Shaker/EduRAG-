@@ -1,7 +1,5 @@
 using System.Globalization;
 using Microsoft.Extensions.Options;
-using Microsoft.SemanticKernel.Embeddings;
-using Microsoft.SemanticKernel.Text;
 using RAG.Models;
 using RAG.Models.Mongo;
 
@@ -9,14 +7,11 @@ namespace RAG.Services;
 
 public class DocumentIngestionService : IDocumentIngestionService
 {
-    private static readonly TextChunker.TokenCounter RoughTokenCount = s => Math.Max(1, s.Length / 4);
-
     private readonly IWebHostEnvironment _env;
     private readonly IOptions<RagOptions> _options;
     private readonly IFileTextExtractor _textExtractor;
     private readonly IConversationRepository _conversations;
-    private readonly IDocumentChunkRepository _chunks;
-    private readonly ITextEmbeddingGenerationService _embeddings;
+    private readonly IChunkIndexService _chunkIndex;
     private readonly ILogger<DocumentIngestionService> _logger;
 
     public DocumentIngestionService(
@@ -24,16 +19,14 @@ public class DocumentIngestionService : IDocumentIngestionService
         IOptions<RagOptions> options,
         IFileTextExtractor textExtractor,
         IConversationRepository conversations,
-        IDocumentChunkRepository chunks,
-        ITextEmbeddingGenerationService embeddings,
+        IChunkIndexService chunkIndex,
         ILogger<DocumentIngestionService> logger)
     {
         _env = env;
         _options = options;
         _textExtractor = textExtractor;
         _conversations = conversations;
-        _chunks = chunks;
-        _embeddings = embeddings;
+        _chunkIndex = chunkIndex;
         _logger = logger;
     }
 
@@ -63,6 +56,7 @@ public class DocumentIngestionService : IDocumentIngestionService
         var now = DateTime.UtcNow;
         var conversation = new ConversationEntity
         {
+            SourceKind = ConversationSourceKind.Document,
             SourceFileName = originalFileName,
             CreatedAt = now,
             LastActivityAt = now
@@ -83,54 +77,13 @@ public class DocumentIngestionService : IDocumentIngestionService
         if (string.IsNullOrWhiteSpace(text))
             throw new InvalidOperationException("No text could be extracted from the file.");
 
-        var chunkTexts = ChunkText(text, opt);
+        var chunkTexts = RagTextChunking.ChunkPlainText(text, opt);
         _logger.LogInformation("Ingested {StoredAs} (original {Original}) into {Count} chunks for conversation {Id}", storedFileName, originalFileName, chunkTexts.Count, conversation.Id);
 
         await _conversations.InsertAsync(conversation, cancellationToken).ConfigureAwait(false);
 
-        var batchSize = Math.Max(1, opt.EmbeddingBatchSize);
-        var allEmbeddings = new List<ReadOnlyMemory<float>>();
-        for (var i = 0; i < chunkTexts.Count; i += batchSize)
-        {
-            var batch = chunkTexts.Skip(i).Take(batchSize).ToList();
-            var embeddings = await _embeddings.GenerateEmbeddingsAsync(batch, cancellationToken: cancellationToken).ConfigureAwait(false);
-            allEmbeddings.AddRange(embeddings);
-        }
-
-        var entities = new List<DocumentChunkEntity>();
-        for (var i = 0; i < chunkTexts.Count; i++)
-        {
-            var vec = allEmbeddings[i].ToArray();
-            entities.Add(new DocumentChunkEntity
-            {
-                ConversationId = conversation.Id,
-                ChunkIndex = i,
-                Text = chunkTexts[i],
-                Embedding = [.. vec],
-                SourceFileName = conversation.SourceFileName
-            });
-        }
-
-        if (entities.Count > 0)
-            await _chunks.InsertManyAsync(entities, cancellationToken).ConfigureAwait(false);
+        await _chunkIndex.IndexChunksAsync(conversation.Id, chunkTexts, conversation.SourceFileName, cancellationToken).ConfigureAwait(false);
 
         return conversation.Id;
-    }
-
-    private static List<string> ChunkText(string text, RagOptions opt)
-    {
-        var lines = TextChunker.SplitPlainTextLines(text, opt.ChunkMaxTokens, RoughTokenCount);
-        var paragraphs = TextChunker.SplitPlainTextParagraphs(
-            lines,
-            opt.ChunkMaxTokens,
-            opt.ChunkOverlapTokens,
-            chunkHeader: "",
-            RoughTokenCount);
-
-        var result = paragraphs.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList();
-        if (result.Count > 0)
-            return result;
-
-        return [text.Trim()];
     }
 }

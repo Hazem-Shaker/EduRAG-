@@ -44,10 +44,13 @@ public class ConversationRepository : IConversationRepository
                     ? (last.Content.Length > 72 ? last.Content[..72] + "…" : last.Content)
                     : "Waiting for first message…";
                 var sort = c.LastActivityAt == default ? c.CreatedAt : c.LastActivityAt;
+                var defaultTitle = c.SourceKind == ConversationSourceKind.SqlDatabase
+                    ? "Educational database"
+                    : "Chat";
                 return new ConversationListItemViewModel
                 {
                     Id = c.Id,
-                    Title = string.IsNullOrWhiteSpace(c.SourceFileName) ? "Chat" : c.SourceFileName,
+                    Title = string.IsNullOrWhiteSpace(c.SourceFileName) ? defaultTitle : c.SourceFileName,
                     Preview = preview.ReplaceLineEndings(" "),
                     LastActivityAt = sort,
                     HasNoMessages = msgs.Count == 0

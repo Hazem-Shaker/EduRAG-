@@ -71,7 +71,9 @@ namespace RAG
             builder.Services.AddSingleton<IFileTextExtractor, FileTextExtractor>();
             builder.Services.AddSingleton<IConversationRepository, ConversationRepository>();
             builder.Services.AddSingleton<IDocumentChunkRepository, DocumentChunkRepository>();
+            builder.Services.AddSingleton<IChunkIndexService, ChunkIndexService>();
             builder.Services.AddSingleton<IDocumentIngestionService, DocumentIngestionService>();
+            builder.Services.AddSingleton<ISqlSchemaIngestionService, SqlSchemaIngestionService>();
             builder.Services.AddSingleton<IRagChatService, RagChatService>();
             builder.Services.AddHostedService<MongoIndexInitializer>();
 

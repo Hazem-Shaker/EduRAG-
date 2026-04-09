@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using RAG.Models;
 using RAG.Models.Mongo;
@@ -10,24 +11,33 @@ namespace RAG.Controllers;
 public class RagController : Controller
 {
     private readonly IDocumentIngestionService _ingestion;
+    private readonly ISqlSchemaIngestionService _sqlSchemaIngestion;
     private readonly IRagChatService _ragChat;
     private readonly IConversationRepository _conversations;
     private readonly IAntiforgery _antiforgery;
     private readonly IOptions<RagOptions> _ragOptions;
+    private readonly IConfiguration _configuration;
 
     public RagController(
         IDocumentIngestionService ingestion,
+        ISqlSchemaIngestionService sqlSchemaIngestion,
         IRagChatService ragChat,
         IConversationRepository conversations,
         IAntiforgery antiforgery,
-        IOptions<RagOptions> ragOptions)
+        IOptions<RagOptions> ragOptions,
+        IConfiguration configuration)
     {
         _ingestion = ingestion;
+        _sqlSchemaIngestion = sqlSchemaIngestion;
         _ragChat = ragChat;
         _conversations = conversations;
         _antiforgery = antiforgery;
         _ragOptions = ragOptions;
+        _configuration = configuration;
     }
+
+    private bool DatabaseChatAvailable() =>
+        !string.IsNullOrWhiteSpace(_configuration.GetConnectionString("EducationalSql"));
 
     private string MaxUploadSizeHint()
     {
@@ -53,7 +63,8 @@ public class RagController : Controller
                 Chat = null,
                 ShowUploadPanel = true,
                 RequestVerificationToken = token,
-                MaxUploadSizeHint = MaxUploadSizeHint()
+                MaxUploadSizeHint = MaxUploadSizeHint(),
+                DatabaseChatAvailable = DatabaseChatAvailable()
             });
         }
 
@@ -76,11 +87,12 @@ public class RagController : Controller
             Chat = chatVm,
             ShowUploadPanel = false,
             RequestVerificationToken = token,
-            MaxUploadSizeHint = MaxUploadSizeHint()
+            MaxUploadSizeHint = MaxUploadSizeHint(),
+            DatabaseChatAvailable = DatabaseChatAvailable()
         });
     }
 
-    /// <summary>Always show the upload screen so each new chat starts with a file.</summary>
+    /// <summary>Show new-chat screen (document upload or database).</summary>
     [HttpGet]
     public IActionResult New() => RedirectToRoute("rag_index");
 
@@ -104,7 +116,8 @@ public class RagController : Controller
                 ShowUploadPanel = true,
                 RequestVerificationToken = token,
                 UploadError = message,
-                MaxUploadSizeHint = MaxUploadSizeHint()
+                MaxUploadSizeHint = MaxUploadSizeHint(),
+                DatabaseChatAvailable = DatabaseChatAvailable()
             });
         }
 
@@ -119,6 +132,43 @@ public class RagController : Controller
         catch (Exception ex)
         {
             return await UploadFailedAsync(ex.Message).ConfigureAwait(false);
+        }
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> StartDatabaseChat(CancellationToken cancellationToken)
+    {
+        var tokens = _antiforgery.GetAndStoreTokens(HttpContext);
+        var token = tokens.RequestToken ?? "";
+        var convs = await _conversations.ListSummariesAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        async Task<IActionResult> FailedAsync(string message)
+        {
+            return View("Shell", new RagShellViewModel
+            {
+                Conversations = convs,
+                ActiveConversationId = null,
+                Chat = null,
+                ShowUploadPanel = true,
+                RequestVerificationToken = token,
+                UploadError = message,
+                MaxUploadSizeHint = MaxUploadSizeHint(),
+                DatabaseChatAvailable = DatabaseChatAvailable()
+            });
+        }
+
+        if (!DatabaseChatAvailable())
+            return await FailedAsync("Database chat is not available. Set ConnectionStrings:EducationalSql in appsettings.Secrets.json.").ConfigureAwait(false);
+
+        try
+        {
+            var newId = await _sqlSchemaIngestion.IngestSchemaAsync(cancellationToken).ConfigureAwait(false);
+            return RedirectToRoute("rag_index", new { id = newId });
+        }
+        catch (Exception ex)
+        {
+            return await FailedAsync(ex.Message).ConfigureAwait(false);
         }
     }
 
